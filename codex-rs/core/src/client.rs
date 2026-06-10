@@ -105,6 +105,7 @@ use tracing::instrument;
 use tracing::trace;
 use tracing::warn;
 
+use crate::api_hook::ApiHookContext;
 use crate::attestation::AttestationContext;
 use crate::attestation::AttestationProvider;
 use crate::attestation::X_OAI_ATTESTATION_HEADER;
@@ -534,11 +535,20 @@ impl ModelClient {
             ApiCompactClient::new(transport, client_setup.api_provider, client_setup.api_auth)
                 .with_telemetry(Some(request_telemetry));
         let trace_attempt = compaction_trace.start_attempt(&payload);
+        let api_hook = ApiHookContext::new(
+            RESPONSES_COMPACT_ENDPOINT,
+            "responses_http",
+            &payload,
+            turn_metadata_header,
+        );
         let result = client
             .compact_input(&payload, extra_headers, compact_request_timeout)
             .await
             .map_err(map_api_error);
         trace_attempt.record_result(result.as_deref());
+        if let Some(api_hook) = api_hook {
+            api_hook.record_unary_result(result.as_ref()).await;
+        }
         result
     }
 
@@ -1281,6 +1291,12 @@ impl ModelClientSession {
             let inference_trace_attempt = inference_trace.start_attempt();
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             inference_trace_attempt.record_started(&request);
+            let api_hook = ApiHookContext::new(
+                RESPONSES_ENDPOINT,
+                "responses_http",
+                &request,
+                turn_metadata_header,
+            );
             let client = ApiResponsesClient::new(
                 transport,
                 client_setup.api_provider,
@@ -1295,6 +1311,7 @@ impl ModelClientSession {
                         stream,
                         session_telemetry.clone(),
                         inference_trace_attempt,
+                        api_hook,
                     );
                     return Ok(stream);
                 }
@@ -1444,6 +1461,12 @@ impl ModelClientSession {
                 inference_trace.start_attempt()
             };
             stamp_ws_stream_request_start_ms(&mut ws_request);
+            let api_hook = ApiHookContext::new(
+                RESPONSES_ENDPOINT,
+                "responses_websocket",
+                &ws_request,
+                turn_metadata_header,
+            );
             if previous_response_id_from_untraced_warmup {
                 // The transport can reuse an untraced warmup response id and omit the
                 // already-sent input, but rollout replay needs the logical model-visible
@@ -1478,6 +1501,7 @@ impl ModelClientSession {
                 stream_result,
                 session_telemetry.clone(),
                 inference_trace_attempt,
+                api_hook,
             );
             self.websocket_session.last_response_rx = Some(last_request_rx);
             return Ok(WebsocketStreamOutcome::Stream(stream));
@@ -1739,6 +1763,7 @@ fn map_response_stream(
     api_stream: codex_api::ResponseStream,
     session_telemetry: SessionTelemetry,
     inference_trace_attempt: InferenceTraceAttempt,
+    api_hook: Option<ApiHookContext>,
 ) -> (ResponseStream, oneshot::Receiver<LastResponse>) {
     let codex_api::ResponseStream {
         rx_event,
@@ -1753,6 +1778,7 @@ fn map_response_stream(
         api_stream,
         session_telemetry,
         inference_trace_attempt,
+        api_hook,
     )
 }
 
@@ -1761,6 +1787,7 @@ fn map_response_events<S>(
     api_stream: S,
     session_telemetry: SessionTelemetry,
     inference_trace_attempt: InferenceTraceAttempt,
+    api_hook: Option<ApiHookContext>,
 ) -> (ResponseStream, oneshot::Receiver<LastResponse>)
 where
     S: futures::Stream<Item = std::result::Result<ResponseEvent, ApiError>>
@@ -1776,6 +1803,7 @@ where
 
     tokio::spawn(async move {
         let mut logged_error = false;
+        let mut api_hook = api_hook;
         let mut tx_last_response = Some(tx_last_response);
         let mut items_added: Vec<ResponseItem> = Vec::new();
         let mut api_stream = api_stream;
@@ -1791,6 +1819,11 @@ where
                         upstream_request_id,
                         &items_added,
                     );
+                    if let Some(api_hook) = api_hook.take() {
+                        api_hook
+                            .record_stream_incomplete(STREAM_DROPPED_REASON, &items_added)
+                            .await;
+                    }
                     return;
                 }
                 event = api_stream.next() => event,
@@ -1835,6 +1868,16 @@ where
                         &token_usage,
                         &items_added,
                     );
+                    if let Some(api_hook) = api_hook.take() {
+                        api_hook
+                            .record_stream_completed(
+                                &response_id,
+                                token_usage.as_ref(),
+                                end_turn,
+                                &items_added,
+                            )
+                            .await;
+                    }
                     if let Some(sender) = tx_last_response.take() {
                         let _ = sender.send(LastResponse {
                             response_id: response_id.clone(),
@@ -1860,6 +1903,11 @@ where
                             upstream_request_id,
                             &items_added,
                         );
+                        if let Some(api_hook) = api_hook.take() {
+                            api_hook
+                                .record_stream_incomplete(STREAM_DROPPED_REASON, &items_added)
+                                .await;
+                        }
                         return;
                     }
                 }
@@ -1877,6 +1925,11 @@ where
                         upstream_request_id,
                         &items_added,
                     );
+                    if let Some(api_hook) = api_hook.take() {
+                        api_hook
+                            .record_stream_incomplete(&mapped.to_string(), &items_added)
+                            .await;
+                    }
                     if !logged_error {
                         session_telemetry.see_event_completed_failed(&mapped);
                         logged_error = true;
@@ -1892,6 +1945,11 @@ where
             upstream_request_id,
             &items_added,
         );
+        if let Some(api_hook) = api_hook {
+            api_hook
+                .record_stream_incomplete("stream closed before response.completed", &items_added)
+                .await;
+        }
     });
 
     (

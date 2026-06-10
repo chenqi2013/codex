@@ -34,6 +34,7 @@ const REASONING_EFFORT_KEY: &str = "reasoning_effort";
 const TURN_STARTED_AT_UNIX_MS_KEY: &str = "turn_started_at_unix_ms";
 const USER_INPUT_REQUESTED_DURING_TURN_KEY: &str = "user_input_requested_during_turn";
 const WORKSPACE_KIND_KEY: &str = "workspace_kind";
+const WORKSPACE_KEY: &str = "workspace";
 const REQUEST_KIND_KEY: &str = "request_kind";
 const COMPACTION_KEY: &str = "compaction";
 const WINDOW_ID_KEY: &str = "window_id";
@@ -141,6 +142,8 @@ pub(crate) struct TurnMetadataBag {
     thread_source: Option<ThreadSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     workspaces: BTreeMap<String, TurnMetadataWorkspace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,6 +193,7 @@ fn merge_turn_metadata(
                 "session_id"
                     | "thread_id"
                     | "turn_id"
+                    | WORKSPACE_KEY
                     | TURN_STARTED_AT_UNIX_MS_KEY
                     | "forked_from_thread_id"
                     | "parent_thread_id"
@@ -229,6 +233,7 @@ pub async fn build_turn_metadata_header(
         subagent_kind: None,
         thread_source: None,
         turn_id: None,
+        workspace: Some(cwd.to_string_lossy().into_owned()),
         workspaces: BTreeMap::new(),
         sandbox: sandbox.map(ToString::to_string),
     }
@@ -299,6 +304,7 @@ impl TurnMetadataState {
             subagent_kind,
             thread_source,
             turn_id: Some(turn_id),
+            workspace: Some(cwd.to_string_lossy().into_owned()),
             workspaces: BTreeMap::new(),
             sandbox,
         };

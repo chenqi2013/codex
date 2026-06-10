@@ -26,6 +26,7 @@ pub use codex_thread::TryStartTurnIfIdleError;
 pub use codex_thread::TryStartTurnIfIdleRejectionReason;
 pub use session::turn_context::TurnContext;
 mod agent;
+mod api_hook;
 mod attestation;
 mod codex_delegate;
 mod command_canonicalization;

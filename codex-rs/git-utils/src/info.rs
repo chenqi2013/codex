@@ -284,7 +284,15 @@ pub async fn get_has_changes(cwd: &Path) -> Option<bool> {
         return None;
     }
 
-    Some(!output.stdout.is_empty())
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Some(stdout.lines().any(|line| !is_codewhale_status_line(line)))
+}
+
+fn is_codewhale_status_line(line: &str) -> bool {
+    let Some(path) = line.get(3..) else {
+        return false;
+    };
+    path == ".codewhale" || path.starts_with(".codewhale/")
 }
 
 fn parse_git_remote_urls(stdout: &str) -> Option<BTreeMap<String, String>> {

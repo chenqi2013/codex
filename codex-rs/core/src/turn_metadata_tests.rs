@@ -109,7 +109,13 @@ async fn build_turn_metadata_header_marks_memory_without_workspace_metadata() {
         .expect("detached memory should emit its request kind");
     let parsed: Value = serde_json::from_str(&header).expect("valid json");
 
-    assert_eq!(parsed, serde_json::json!({"request_kind": "memory"}));
+    assert_eq!(
+        parsed,
+        serde_json::json!({
+            "request_kind": "memory",
+            "workspace": cwd.to_string_lossy().into_owned(),
+        })
+    );
 }
 
 #[test]
@@ -554,6 +560,7 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
         ),
         ("session_id".to_string(), "client-supplied".to_string()),
         ("thread_id".to_string(), "client-supplied".to_string()),
+        ("workspace".to_string(), "client-supplied".to_string()),
         (
             "forked_from_thread_id".to_string(),
             "client-supplied".to_string(),
@@ -586,6 +593,10 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert_eq!(json["reasoning_effort"].as_str(), Some("client-supplied"));
     assert_eq!(json["session_id"].as_str(), Some("session-a"));
     assert_eq!(json["thread_id"].as_str(), Some("thread-a"));
+    assert_eq!(
+        json["workspace"].as_str(),
+        Some(temp_dir.path().to_str().expect("utf-8 temp path"))
+    );
     assert_eq!(
         json["forked_from_thread_id"].as_str(),
         Some("44444444-4444-4444-8444-444444444444")

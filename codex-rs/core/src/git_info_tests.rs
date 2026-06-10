@@ -340,6 +340,17 @@ async fn test_get_has_changes_with_untracked_change_returns_true() {
     assert_eq!(get_has_changes(&repo_path).await, Some(true));
 }
 
+#[tokio::test]
+async fn test_get_has_changes_ignores_codewhale_logs() {
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let repo_path = create_test_git_repo(&temp_dir).await;
+    let log_dir = repo_path.join(".codewhale");
+    fs::create_dir_all(&log_dir).expect("create log dir");
+    fs::write(log_dir.join("thr_123.jsonl"), "{}\n").expect("write log file");
+
+    assert_eq!(get_has_changes(&repo_path).await, Some(false));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn test_get_has_changes_ignores_repo_fsmonitor_config() {
